@@ -59,4 +59,44 @@ describe('createFloating', () => {
     reference.remove()
     floating.remove()
   })
+
+  /**
+   * Two positions resolving in one flush window: the consumer asked for one
+   * placement and then for another before either answer came back. The
+   * second answer is the one that counts, and the value it has to be
+   * compared against is the one already staged by the first — a read of the
+   * signal answers with what the graph last COMMITTED, so the second answer
+   * read as "no change", was dropped, and the element was left where the
+   * first answer put it.
+   */
+  test('the last position to resolve is the one the element is left at', async () => {
+    const { reference, floating } = mount()
+    const [placement, setPlacement] = createSignal<'top' | 'bottom'>('bottom')
+
+    const { state, dispose } = createRoot((dispose) => {
+      const state = createFloating({ reference, floating, placement })
+      return { state, dispose }
+    })
+    flush()
+    await vi.waitFor(() => expect(state().placement).toBe('bottom'))
+
+    // Both positions are asked for before either is answered.
+    setPlacement('top')
+    flush()
+    setPlacement('bottom')
+    flush()
+
+    // A task boundary, not a wait: every microtask behind it — both answers
+    // and the flush they schedule — has run by the time it resolves.
+    const settled = Promise.withResolvers<void>()
+    setTimeout(settled.resolve, 0)
+    await settled.promise
+    flush()
+
+    expect(state().placement).toBe('bottom')
+
+    dispose()
+    reference.remove()
+    floating.remove()
+  })
 })

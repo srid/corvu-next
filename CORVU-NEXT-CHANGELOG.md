@@ -332,3 +332,13 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
   component. The context is created with `null` now, `useKeyedContext` answers `T | null`,
   and `Root.test.tsx` reads the message from a boundary over a `Dialog.Close` whose Root is
   in another tree.
+- **A resolved position is compared against the position being staged, not the one last
+  committed.** `createFloating` answers from `computePosition(...).then` and from the size
+  middleware's `apply`, both outside the graph, and each compared its new state against a
+  read of the signal — which in Solid 2 is what the graph last committed. Two positions
+  resolving in one flush window (a placement asked for and then changed again before either
+  answer came back) made the second read as "no change": it was dropped, and the element
+  stayed where the first answer put it. Both comparisons happen inside the updater now,
+  which is handed the staged value, and the updater returns the same state object when
+  nothing moved, so an unchanged answer still writes nothing. `floating.test.ts` asks for
+  two placements in one window and pins the element at the second.

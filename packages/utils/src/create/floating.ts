@@ -166,9 +166,16 @@ const createFloating = (props: {
                 }
               }
 
-              if (!floatingStatesMatch(floatingState(), newFloatingState)) {
-                setFloatingState((state) => ({ ...state, ...newFloatingState }))
-              }
+              // Compared inside the updater, which is handed the value
+              // STAGED for this frame: a read of the signal here answers
+              // with what the graph last committed, so a second answer in
+              // one flush window is compared against the position before
+              // the first one and dropped as "no change".
+              setFloatingState((state) =>
+                floatingStatesMatch(state, newFloatingState)
+                  ? state
+                  : { ...state, ...newFloatingState },
+              )
             },
             ...options.size,
           }),
@@ -213,9 +220,16 @@ const createFloating = (props: {
             arrowX: middlewareData.arrow?.x ?? null,
             arrowY: middlewareData.arrow?.y ?? null,
           }
-          if (!floatingStatesMatch(floatingState(), newFloatingState)) {
-            setFloatingState((state) => ({ ...state, ...newFloatingState }))
-          }
+          // Compared inside the updater: see the size middleware above.
+          // Two positions can resolve in one flush window — a placement
+          // asked for and then changed again — and the second one is
+          // judged against the first one's staged value, not against the
+          // position the graph last committed.
+          setFloatingState((state) =>
+            floatingStatesMatch(state, newFloatingState)
+              ? state
+              : { ...state, ...newFloatingState },
+          )
         })
       })
 
