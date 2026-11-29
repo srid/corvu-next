@@ -158,7 +158,6 @@ const ResizableRoot = <T extends ValidComponent = 'div'>(
       if (owner !== null && isDisposed(owner)) return
       localProps.onSizesChange?.(newSizes)
     },
-    ownedWrite: true,
   })
 
   const [ref, setRef] = createSignal<HTMLElement | null>(null)
@@ -169,9 +168,7 @@ const ResizableRoot = <T extends ValidComponent = 'div'>(
       localProps.orientation === 'horizontal' ? 'width' : 'height',
   })
 
-  const [panels, setPanels] = createSignal<PanelInstance[]>([], {
-    ownedWrite: true,
-  })
+  const [panels, setPanels] = createSignal<PanelInstance[]>([])
 
   const sizesToIds: string[] = []
 

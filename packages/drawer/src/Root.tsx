@@ -179,9 +179,11 @@ const DrawerRoot: Component<DrawerRootProps> = (props) => {
     value: () => defaultedProps.activeSnapPoint,
     initialValue: 0,
     onChange: defaultedProps.onActiveSnapPointChange,
-    ownedWrite: true,
   })
 
+  /** The dialog's context, captured while the dialog renders its children —
+   *  the one place a Root can reach it. State written during render, which
+   *  is what the flag says. */
   const [dialogContext, setDialogContext] = createSignal<
     DialogContextValue | undefined
   >(undefined, { ownedWrite: true })
@@ -202,7 +204,7 @@ const DrawerRoot: Component<DrawerRootProps> = (props) => {
       },
     })
 
-  const [isDragging, setIsDragging] = createSignal(false, { ownedWrite: true })
+  const [isDragging, setIsDragging] = createSignal(false)
 
   const drawerStyles = createMemo(() => {
     const contentRef = dialogContext()?.contentRef()
@@ -220,7 +222,6 @@ const DrawerRoot: Component<DrawerRootProps> = (props) => {
    *  closed and the next of it open, for every single open. */
   const [transitionAwareOpen, setTransitionAwareOpen] = createSignal<boolean>(
     (wasOpen): boolean => open() || wasOpen === true,
-    { ownedWrite: true },
   )
 
   /** The transition the drawer is playing. Derived where the state follows
@@ -234,7 +235,6 @@ const DrawerRoot: Component<DrawerRootProps> = (props) => {
       if (!open() && transitionAwareOpen()) return 'closing'
       return null
     },
-    { ownedWrite: true },
   )
 
   /** The same fact as plain state, for the transition to compare the open it

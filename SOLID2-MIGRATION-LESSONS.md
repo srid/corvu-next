@@ -8,141 +8,75 @@ Last updated: 2026-11-24 (every lesson re-checked against `solid-js@2.0.3`, `@so
 
 ## 1. REACTIVE_WRITE_IN_OWNED_SCOPE
 
-**The single most dangerous migration bug.** Solid 2 introduces owned scopes — the apply phase and cleanup of `createEffect`, and component render scopes, are owned contexts where signal writes throw at runtime.
+**Two scopes refuse a signal write: a component body and a computation** (a memo's compute,
+an effect's compute, and a children-as-function callback that runs while the tree renders).
+Everywhere else a write is allowed, and was allowed in every build of Solid 2 these packages
+were tested against: an effect's apply phase, an effect's cleanup, `onCleanup`, `onSettled`,
+an event listener, a `ResizeObserver` or `MutationObserver` callback, a timer, a ref
+callback.
 
 ### Symptoms
 
-- Page becomes completely non-interactive after a component lifecycle event (mount/unmount)
-- Error in console: `[REACTIVE_WRITE_IN_OWNED_SCOPE] Writing to reactive state inside an owned scope (component, computation) is not allowed.`
-- Once thrown, the reactive graph breaks — subsequent signal updates stop propagating
-- Buttons, inputs, and navigation stop responding
+- `[REACTIVE_WRITE_IN_OWNED_SCOPE] Writing to reactive state inside an owned scope (component, computation) is not allowed.`
+- The throw escapes the body it happened in, so what that body had still to do — the rest of
+  a registration, the rest of a render — never ran, and what it had already done stayed done.
 
-### Root Cause
+### Root cause
 
-In Solid 1, you could freely write signals inside effects:
-
-```typescript
-// Solid 1 — worked fine
-createEffect(() => {
-  if (enabled()) {
-    setStack((s) => [...s, id])
-  }
-})
-```
-
-In Solid 2's split-phase effects, the apply phase runs in an owned scope:
-
-```typescript
-// Solid 2 — THROWS at runtime
-createEffect(
-  () => enabled(),
-  (enabled) => {
-    if (enabled) {
-      setStack((s) => [...s, id])  // ❌ REACTIVE_WRITE_IN_OWNED_SCOPE
-    }
-    return () => {
-      setStack((s) => s.filter(x => x !== id))  // ❌ Also throws in cleanup
-    }
-  }
-)
-```
-
-The same error triggers when writing a signal inside a **component render scope** — e.g., inside a children-render callback that executes during the reactive rendering tree:
-
-```typescript
-// ❌ Also throws — render callbacks are owned scopes
-const resolveChildren = (childrenProps) => {
-  setDialogContext(Dialog.useContext(contextId))  // signal write during render
-  return children
-}
-```
+In Solid 1 a component body could write state and the frame would pick it up. In Solid 2 a
+read answers with the committed value, so state a body writes renders a frame late; the
+runtime refuses it instead of rendering it wrong. The guard lives in `setSignal` in
+`@solidjs/signals`: it fires when a computation or a component is on the stack, and exempts
+disposal and ref callbacks.
 
 ### Fix
 
-Use `{ ownedWrite: true }` on the **signal declaration** to allow writes from owned scopes:
+Write it where it is allowed. A registration pair at the top of a component body is the
+common offender, and `onSettled` with a returned cleanup is its replacement:
 
 ```typescript
-// Correct: opt the signal into owned writes
-const [stack, setStack] = createSignal<string[]>([], { ownedWrite: true })
+// ❌ a body writes the registry
+context.registerTriggerId()
+onCleanup(() => context.unregisterTriggerId())
 
-createEffect(
-  () => enabled(),
-  (enabled) => {
-    if (enabled) {
-      setStack((s) => [...s, id])  // ✅ Allowed — signal has ownedWrite
-    }
-    return () => {
-      setStack((s) => s.filter(x => x !== id))  // ✅ Also allowed in cleanup
-    }
-  }
-)
+// ✅ the same pair, once the render has settled
+onSettled(() => {
+  context.registerTriggerId()
+  return () => context.unregisterTriggerId()
+})
 ```
 
-For render-time writes (e.g., grabbing a parent context during first render):
+Where the write really is part of render — a context a Root can reach only while the dialog
+renders its children — the signal says so with `{ ownedWrite: true }`:
 
 ```typescript
-// Correct: signal that will be written during render
+// State written during render, which is what the flag announces to its readers.
 const [dialogContext, setDialogContext] = createSignal<
   DialogContextValue | undefined
 >(undefined, { ownedWrite: true })
 
-const resolveChildren = (childrenProps) => {
-  setDialogContext(Dialog.useContext(contextId))  // ✅ ownedWrite allows this
+const resolveChildren = (dialogChildrenProps) => {
+  setDialogContext(Dialog.useContext(contextId))
   return children
 }
 ```
 
-If you don't control the signal (e.g., from a third-party library), wrap in `queueMicrotask()` as a fallback:
+Do **not** wrap the write in `queueMicrotask`, a timer or `untrack` to make the message go
+away: the first two move the write out of the frame that caused it (and the microtask runs
+with no context, so `useContext` throws there), and the third changes nothing about the
+guard.
 
-```typescript
-// Fallback when you can't add ownedWrite to the signal
-createEffect(
-  () => enabled(),
-  (enabled) => {
-    if (enabled) {
-      queueMicrotask(() => setExternalSignal(value))
-    }
-    return () => {
-      queueMicrotask(() => setExternalSignal(null))
-    }
-  }
-)
-```
+### The `ownedWrite` option, and when it is a lie
 
-**Prefer `ownedWrite` on the signal** — it's synchronous, type-safe, and doesn't introduce timing issues. Use `queueMicrotask` only when you can't modify the signal declaration.
+`SignalOptions` exposes `ownedWrite: boolean`, and it suppresses the guard for that signal
+everywhere. On a signal no body writes it suppresses nothing — it only hides the body write
+someone adds later. Five signals in these packages carry it, each written during render:
+the dismissible registries (a layer registers itself from its component), the prevent-scroll
+registry, and the dialog context a drawer and a popover capture from their children render.
+Every other signal here is written from an apply phase, a cleanup, `onSettled` or an event,
+and carries no flag.
 
-### Why This Is Insidious
-
-- **No TypeScript error** — the types don't flag it
-- **No build error** — only throws at runtime
-- **Timing-dependent** — may not trigger on every render; often requires a specific mount/unmount sequence (e.g., open modal → close modal → click elsewhere)
-- **Programmatic tests may pass** — synthetic events can avoid the timing window that real user interactions hit
-- **Cascading failure** — one throw breaks the entire reactive graph for the component tree
-
-### Where to Look
-
-Any signal setter called from:
-- Effect apply phase or cleanup function
-- Component render callbacks (children-as-function, `resolveChildren` patterns)
-- Any code executing inside `<Show>`, `<For>`, or other conditional rendering during tree construction
-
-Common patterns:
-- Stack/layer management (dismissible layers, scroll lock stacks, focus trap registries)
-- Global state coordination (active modals, toast queues)
-- Cleanup functions that reset shared signals
-- Render-time context capture (`setDialogContext(Dialog.useContext(...))`)
-
-### The `ownedWrite` Option
-
-`SignalOptions` exposes `ownedWrite: boolean` in Solid 2 beta.15:
-
-```typescript
-const [value, setValue] = createSignal<T>(initial, { ownedWrite: true })
-```
-
-This tells Solid: "I know this signal will be written from owned scopes — that's intentional." The write succeeds synchronously without throwing.
-
-`EffectOptions` does **not** expose `ownedWrite` in the public types (though the runtime supports it internally). Always add it to the **signal**, not the effect.
+`EffectOptions` does not expose `ownedWrite`: the flag belongs to the signal.
 
 ---
 
@@ -429,7 +363,7 @@ createEffect(
 3. **No signal reads in apply** — apply is NOT a tracking scope; reads there won't trigger re-runs and emit `STRICT_READ_UNTRACKED`. Pass all needed values from compute via the return object.
 4. **Cleanup fires before next apply** — when compute returns a new value, old cleanup runs first
 5. **Return `undefined` from compute to skip apply** — null/undefined signals "nothing to do"
-6. **No signal writes in apply/cleanup without `ownedWrite`** — see lesson #1
+6. **Writes in apply and cleanup are allowed** — the owned-write guard fires in bodies and computations only (lesson #1), so neither phase needs `ownedWrite`
 7. **Use `untrack()` in compute for comparison values** — if you need a signal's current value in apply but don't want it to trigger re-runs (e.g., comparing old vs new size), read it with `untrack()` in compute
 8. **Compute receives `prev`** — the previous return value of compute is passed as the first parameter on subsequent runs. Use this to compare old vs new state without external variables:
 
@@ -462,7 +396,7 @@ createEffect(
     const width = element.offsetWidth
     const height = element.offsetHeight
     if (currentSize === null || width !== currentSize[0] || height !== currentSize[1]) {
-      setContentSize([width, height])  // needs { ownedWrite: true } on the signal
+      setContentSize([width, height])  // allowed: an apply phase is not a body
     }
   },
 )
@@ -970,43 +904,31 @@ createEffect(
 
 ---
 
-## 15. `createControllableSignal` Needs `ownedWrite` Support
+## 15. `createControllableSignal` Does Not Forward `ownedWrite`
 
 ### Context
 
-Libraries commonly wrap `createSignal` with a helper (`createControllableSignal`) that supports both controlled and uncontrolled state. When the wrapped signal is written from an owned scope (effect apply/cleanup, or via a nested register function called from those scopes), the internal signal throws `REACTIVE_WRITE_IN_OWNED_SCOPE` (lesson #1) — even though the *outer* setter is under the caller's control.
+A wrapper around `createSignal` that supports both controlled and uncontrolled state
+(`createControllableSignal`) was given an `ownedWrite?: boolean` option, forwarded to the
+internal signal, on the belief that a write from an effect's apply phase or a cleanup needed
+it. It does not: those scopes allow writes, and the two callers that opted in — a
+resizable's `sizes` and a drawer's `activeSnapPoint` — are written from `onSettled`, from
+`onCleanup`, from drag handlers and from `afterPaint`.
 
 ### Fix
 
-Add an `ownedWrite?: boolean` option to the wrapper and forward it to the internal `createSignal`:
-
-```typescript
-function createControllableSignal<T>(props: {
-  value?: Accessor<T | undefined>
-  initialValue?: T
-  onChange?: (value: T) => void
-  ownedWrite?: boolean       // new
-}): ControllableSignal<T | undefined> {
-  const [uncontrolledSignal, setUncontrolledSignal] = createSignal<any>(
-    props.initialValue,
-    props.ownedWrite ? { ownedWrite: true } : undefined,
-  )
-  ...
-}
-```
-
-Callers opt in when they know the signal will be written from an owned scope:
+The option is gone, and so is the opt-in at both call sites:
 
 ```typescript
 const [sizes, setSizes] = createControllableSignal<number[]>({
   value: () => localProps.sizes,
   initialValue: [],
   onChange: localProps.onSizesChange,
-  ownedWrite: true,          // Panel's registerPanel writes this from an owned scope
 })
 ```
 
-Do **not** default `ownedWrite: true` in the wrapper — the opt-in is what makes the guarantee auditable at each call site.
+A wrapper that forwards the flag is worth having only when one of its callers writes from a
+component body, and then the body is what to look at first.
 
 ---
 
@@ -1040,19 +962,17 @@ This is a build-infrastructure issue, not a Solid 2 issue — but it wastes hour
 
 ## 17. Signal Writes in Owned Scopes — Approach Comparison
 
-When you need to write a signal from an effect's apply/cleanup or a render scope:
+When a write is refused, it was made from a component body or a computation — the only two
+scopes that refuse one (lesson #1):
 
 | Approach | Works | Trade-off |
 |----------|-------|-----------|
-| `createSignal(init, { ownedWrite: true })` | ✅ | **Best.** Synchronous, type-safe, no timing issues |
-| `queueMicrotask(() => setter(...))` | ✅ | One microtask delay; context may be gone by then |
-| `setTimeout(() => setter(...), 0)` | ✅ | Full task delay; may cause visual flicker |
-| `untrack(() => setter(...))` | ❌ | Does NOT escape owned scope |
-| Direct write (no opt-in) | ❌ | Throws REACTIVE_WRITE_IN_OWNED_SCOPE |
-
-**Use `{ ownedWrite: true }` on the signal.** Only fall back to `queueMicrotask` if you don't control the signal declaration (e.g., third-party code).
-
-⚠️ `queueMicrotask` has a critical limitation: **context is unavailable** after the microtask. If your deferred code calls `useContext()`, it will throw `"Context can only be accessed under a reactive root"`. This makes `queueMicrotask` unsuitable for patterns where context access is needed during render (e.g., `Dialog.useContext()` inside `resolveChildren`).
+| Write from `onSettled`, an apply phase, a cleanup or an event | ✅ | **Best.** The write happens in the frame it belongs to, and the guard still covers the body |
+| `createSignal(init, { ownedWrite: true })` | ✅ | Honest only where the write really is part of render; on any other signal it hides the body write added later |
+| `queueMicrotask(() => setter(...))` | ⚠️ | One microtask late, and context is gone by then: `useContext` throws `"Context can only be accessed under a reactive root"` |
+| `setTimeout(() => setter(...), 0)` | ⚠️ | A whole task late; the frame renders without it |
+| `untrack(() => setter(...))` | ❌ | Changes nothing: `untrack` drops tracking, not ownership |
+| Direct write from a body | ❌ | Throws REACTIVE_WRITE_IN_OWNED_SCOPE |
 
 ---
 
@@ -1535,10 +1455,10 @@ For each file being migrated:
 - [ ] Pre-compute `ref={mergeRefs(setter, mergedProps.ref)}` into a const with `untrack()` around the proxy read (lesson #2C) — use `scripts/fix-ref-strict-read.mjs` codemod for bulk application
 - [ ] Do NOT call state-mutating registration inside `untrack()` in an effect compute — use `onSettled` (lesson #13)
 - [ ] Registration helpers must not create reactive primitives if called from `onSettled`/apply/cleanup — refactor to return plain accessors (lesson #14)
-- [ ] Forward an `ownedWrite` option through wrapper primitives (e.g., `createControllableSignal`) when downstream writes come from owned scopes (lesson #15)
+- [ ] Do not forward an `ownedWrite` option through wrapper primitives: an apply phase, a cleanup and `onSettled` all allow writes (lesson #15)
 - [ ] Update children-as-function consumers: use `prop` not `prop()` for getter-based childrenProps
-- [ ] Audit all signal writes in apply/cleanup/render → add `{ ownedWrite: true }` to those signals
-- [ ] Convert one-time register/unregister effects to direct calls + `onCleanup` (lesson #9)
+- [ ] Audit signal writes made from a component body or a computation → move them to `onSettled`, an apply phase or the event that causes them; `{ ownedWrite: true }` only where the write really is part of render
+- [ ] Convert one-time register/unregister pairs in a body to `onSettled` with a returned cleanup (lesson #9)
 - [ ] Replace "watch signal → call callback" effects with direct callback calls from event handlers when the signal is only set from handlers (lesson #20)
 - [ ] After edits, verify built output contains your change (`grep -c '<marker>' dist/index.jsx`) — clean `rm -rf dist .turbo` if stale (lesson #16)
 - [ ] Rewrite all `setState('key', value)` to draft form `setState(s => { s.key = value })` — path-based API removed (lesson #22)

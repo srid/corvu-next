@@ -100,7 +100,6 @@ const DisclosureRoot: Component<DisclosureRootProps> = (props) => {
 
   const [contentSize, setContentSize] = createSignal<[number, number] | null>(
     null,
-    { ownedWrite: true },
   )
 
   const { present: contentPresent } = createPresence({

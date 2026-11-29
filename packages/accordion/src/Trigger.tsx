@@ -1,5 +1,5 @@
 import { callEventHandler, type ElementOf } from '@corvu-next/utils/dom'
-import { type Component, createEffect, createSignal, omit, onCleanup } from 'solid-js'
+import { type Component, createEffect, createSignal, omit, onSettled } from 'solid-js'
 import { type JSX, type ValidComponent } from '@solidjs/web'
 import Disclosure, {
   type TriggerCorvuProps as DisclosureTriggerCorvuProps,
@@ -69,9 +69,12 @@ const AccordionTrigger = <T extends ValidComponent = 'button'>(
 
   const context = useInternalAccordionItemContext(typedProps.contextId)
 
-  // Register triggerId on mount, unregister on dispose
-  context.registerTriggerId()
-  onCleanup(() => context.unregisterTriggerId())
+  // Registered once the render has settled: the id is state, and a body is
+  // the one scope a write to it is refused in.
+  onSettled(() => {
+    context.registerTriggerId()
+    return () => context.unregisterTriggerId()
+  })
 
   const onKeyDown: JSX.EventHandlerUnion<HTMLButtonElement, KeyboardEvent> = (
     e,

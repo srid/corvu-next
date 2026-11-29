@@ -299,3 +299,25 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
   `wastedRecompute`, `holds`, `longHolds`, `waterfalls` and `stackedHolds` — are off key by
   key, so no test fails for the latency of the box that ran it. Nothing is allowed by name
   either, so a diagnostic Solid adds is covered the day it ships.
+- **`ownedWrite` is left only where a body really writes.** The flag suppresses the
+  owned-write guard for a signal everywhere, and the guard fires in two scopes: a component
+  body and a computation. Sixteen of the twenty-one signals carrying it are written from an
+  effect's apply phase, an effect's cleanup, `onCleanup`, `onSettled`, a pointer or keyboard
+  handler, a `ResizeObserver` or `MutationObserver` callback, or an `afterPaint` — scopes
+  that allow a write — so the flag suppressed nothing there except the body write a later
+  change would add. Each writer was read, and the flag is gone from all sixteen: an
+  accordion's triggers and its selectable triggers, a calendar's focused day ref and its
+  focusing flag, a disclosure's content size, a drawer's active snap point, dragging flag,
+  transition-aware open and transition state, a resizable's panels, its sizes and a panel's
+  instance, a registerable id, a focus trap's focusable elements, and a size transition's
+  two signals. The five that stay are written while a component renders: the two dismissible
+  registries, the prevent-scroll registry, and the dialog context a drawer and a popover
+  capture from the dialog's children render.
+- **Two registrations moved out of the component body they ran in.** An accordion trigger's
+  id and a calendar label's id were registered from the body and released from `onCleanup`;
+  the body write was what the flag on `createRegister`'s signal was covering. Both pairs are
+  one `onSettled` with a returned cleanup now, which is where a registration belongs, and
+  `register.test.tsx` pins that shape: nothing is handed out before the settle, and the id
+  is given back when the component unmounts.
+- **`createControllableSignal` no longer forwards an `ownedWrite` option**: neither of its
+  two opt-in callers wrote from a body, and the option had no other caller.

@@ -344,10 +344,9 @@ const CalendarRoot = (props: CalendarRootProps) => {
 
   const [focusedDayRef, setFocusedDayRef] = createSignal<HTMLElement | null>(
     null,
-    { ownedWrite: true },
   )
 
-  const [isFocusing, setIsFocusing] = createSignal(false, { ownedWrite: true })
+  const [isFocusing, setIsFocusing] = createSignal(false)
 
   const setMonth: Setter<Date> = (next) => {
     return untrack(() => {

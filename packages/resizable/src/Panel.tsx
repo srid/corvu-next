@@ -167,13 +167,12 @@ const ResizablePanel = <T extends ValidComponent = 'div'>(
 
   const [panelInstance, setPanelInstance] = createSignal<PanelInstance | null>(
     null,
-    { ownedWrite: true },
   )
 
-  // Register the panel after initial render settles. onSettled runs in the
-  // component's ownership context but doesn't allow creating reactive
-  // primitives. registerPanel no longer creates memos/effects internally —
-  // it only writes signals (allowed with ownedWrite) and returns the instance.
+  // Register the panel once the initial render has settled, which is where
+  // the element exists and where a write is allowed. `registerPanel` creates
+  // no reactive primitive — `onSettled` is not an owner — it only writes
+  // signals and returns the instance.
   onSettled(() => {
     const element = ref()
     if (!element) return

@@ -39,14 +39,10 @@ function createTransitionSize(props: {
   transitioning: Accessor<boolean>
   transitionSize: Accessor<number | [number, number] | null>
 } {
-  // `reset()` runs from the effect's cleanup — an owned scope — when the
-  // element goes away mid-transition, so both signals accept owned writes.
-  const [transitioning, setTransitioning] = createSignal(false, {
-    ownedWrite: true,
-  })
+  const [transitioning, setTransitioning] = createSignal(false)
   const [transitionSize, setTransitionSize] = createSignal<
     number | [number, number] | null
-  >(null, { ownedWrite: true })
+  >(null)
 
   /**
    * Whether a size transition is running. The `ResizeObserver` callback, the

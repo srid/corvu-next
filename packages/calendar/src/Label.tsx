@@ -1,8 +1,4 @@
-import {
-  onCleanup,
-  omit,
-  untrack,
-} from 'solid-js'
+import { omit, onSettled } from 'solid-js'
 import type { ValidComponent } from '@solidjs/web'
 import { Dynamic, type DynamicProps } from '@corvu-next/utils/dynamic'
 import { useInternalCalendarContext } from '@src/context'
@@ -44,8 +40,12 @@ const CalendarLabel = <T extends ValidComponent = 'h2'>(
 
   const context = useInternalCalendarContext(p.contextId)
 
-  untrack(() => context.registerLabelId(p.index ?? 0))
-  onCleanup(() => context.unregisterLabelId(p.index ?? 0))
+  // Registered once the render has settled: the id is state, and a body is
+  // the one scope a write to it is refused in.
+  onSettled(() => {
+    context.registerLabelId(p.index ?? 0)
+    return () => context.unregisterLabelId(p.index ?? 0)
+  })
 
   return (
     <Dynamic<CalendarLabelElementProps>

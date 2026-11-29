@@ -158,12 +158,10 @@ const AccordionRoot: Component<AccordionRootProps> = (props) => {
     }
   }
 
-  const [triggers, setTriggers] = createSignal<HTMLElement[]>([], {
-    ownedWrite: true,
-  })
+  const [triggers, setTriggers] = createSignal<HTMLElement[]>([])
   const [selectableTriggers, setSelectableTriggers] = createSignal<
     HTMLElement[]
-  >([], { ownedWrite: true })
+  >([])
 
   // Split-phase effect: compute tracks triggers(), apply manages MutationObserver.
   createEffect(

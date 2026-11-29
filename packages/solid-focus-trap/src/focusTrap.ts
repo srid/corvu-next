@@ -46,7 +46,7 @@ const createFocusTrap = (props: {
 
   const [focusableElements, setFocusableElements] = createSignal<
     HTMLElement[] | null
-  >(null, { ownedWrite: true })
+  >(null)
   const firstFocusElement = createMemo(() => {
     const _focusableElements = focusableElements()
     if (!_focusableElements) return null
