@@ -3,6 +3,7 @@ import Dialog from '@src/index'
 import { createSignal, Errored, flush } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { render } from '@solidjs/web'
+import { takeDiagnostics } from '../../../vitest.setup'
 
 let dispose: (() => void) | null = null
 let container: HTMLElement | null = null
@@ -256,6 +257,14 @@ describe('Dialog.Root defaults', () => {
       // And it gives the page back when it closes.
       expect(document.body.style.overflow).toBe('')
       expect(wheelListeners.size).toBe(0)
+
+      // The one finding a close earns: whether the content has an exit
+      // animation to play is measured after the close has rendered, so a
+      // reader of the presence ran once on `hiding` and once on the
+      // measurement. Solid grades it `info`, the cost of measuring.
+      expect(takeDiagnostics()).toEqual([
+        '[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState',
+      ])
     } finally {
       document.addEventListener = addEventListener
       document.removeEventListener = removeEventListener

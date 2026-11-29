@@ -235,18 +235,22 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
     measurement and the style closed a cycle that settled in three flushes, each rendering the
     drawer at an intermediate place. The drawer's own transform, transition duration and transition
     size are written to the element now; the consumer's `style` still goes through the spread.
-  - **The presence of an element is decided where its animation can be measured.** Whether a
-    closing element has an exit animation to play is a measurement of its computed style, and an
-    exit animation is declared for the state the element is MOVING to — `[data-closed]`, a closed
-    class — so the measurement is only true once the flush's DOM writes have landed. A derivation
-    of `show` runs before them, because the same flush writes them: it sampled the element as it
-    still looked, found no animation, and unmounted the element before its exit animation could
-    start. The state is written from the apply phase of an effect over `show` now, which runs
-    after those writes, with the element read from a plain reference; `presence.test.tsx` pins an
-    exit animation declared on the closed element reaching `hiding` and ending on `animationend`.
-    The mount gates read the presence ALONE for the same reason: the presence answers one pass
-    after `open`, so a gate folding the two would run twice for one write of `open`, the first
-    time against the presence of the pass before. A dialog's and a tooltip's dismissible layer is
+  - **The presence is derived where `show` decides it and measured where it does not.** `show`
+    on IS present, in the flush it is written in: the state is a derived signal of `show`, so a
+    reader folding the two answers once per open. `show` off leaves one question — whether the
+    element has an exit animation to play — and the element stays mounted as `hiding` while it
+    is answered. That answer is a MEASUREMENT of the computed style, and an exit animation is
+    declared for the state the element is MOVING to (`[data-closed]`, a closed class), so it is
+    only true once the flush's DOM writes have landed: a derivation runs before them, sampled
+    the element as it still looked, found no animation, and unmounted it before its exit
+    animation could start. The measurement is the apply phase of `createPresence.exit`, an
+    effect over `show` whose function takes no value and reads a plain element reference; it
+    writes `hidden` when there is nothing to wait for, and when there is, the element's own
+    `animationend` / `animationcancel` do. A close therefore costs Solid's one `info`
+    `EFFECT_RELAY_TEAR` naming that effect — the cost of measuring — and an open costs nothing;
+    `presence.test.tsx` pins both, three opens with the drain empty and a close with that one
+    finding, and pins an exit animation reaching `hiding` and ending on `animationend`.
+    The mount gates read the presence ALONE, and a dialog's and a tooltip's dismissible layer is
     enabled while it is open rather than while its content is still present — a content playing
     its exit animation is closed already — which keeps the content element's props a function of
     `open` alone, applied once per change.
@@ -298,7 +302,10 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
   `fanOut` (250 subscribers). The checks that TIME the machine — `hotRuns`, `hotTime`,
   `wastedRecompute`, `holds`, `longHolds`, `waterfalls` and `stackedHolds` — are off key by
   key, so no test fails for the latency of the box that ran it. Nothing is allowed by name
-  either, so a diagnostic Solid adds is covered the day it ships.
+  either, so a diagnostic Solid adds is covered the day it ships. A test that EXPECTS one —
+  there is one kind, the `info` relay tear a measurement costs — calls `takeDiagnostics()`
+  and asserts the whole set it took, severity, code, relaying effect and signal included;
+  what it does not take still fails it.
 - **`ownedWrite` is left only where a body really writes.** The flag suppresses the
   owned-write guard for a signal everywhere, and the guard fires in two scopes: a component
   body and a computation. Sixteen of the twenty-one signals carrying it are written from an

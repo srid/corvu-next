@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { createMemo, createRoot, createSignal, flush, Show } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createRoot,
+  createSignal,
+  flush,
+  Show,
+} from 'solid-js'
 import createPresence from '@src/presence'
 import { render } from '@solidjs/web'
+import { takeDiagnostics } from '../../../vitest.setup'
 
 let dispose: (() => void) | null = null
 let element: HTMLElement | null = null
@@ -74,6 +82,15 @@ describe('createPresence', () => {
     // The element says it has no animation, so there is nothing to wait for.
     expect(state()).toBe('hidden')
     expect(present()).toBe(false)
+
+    // What the measurement costs, and all it costs: the state the element
+    // is closing into is measured after the close has rendered, so a reader
+    // of the presence ran once in the flush `show` changed and once after
+    // the measurement landed. Solid grades it `info` — the cost of
+    // measuring — and the announcing effect is the reader here.
+    expect(takeDiagnostics()).toEqual([
+      '[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState',
+    ])
   })
 
   test('showing, hiding and showing again is followed every time', () => {
@@ -173,6 +190,57 @@ describe('createPresence', () => {
     expect(visible()).toBe(true)
     expect(present()).toBe(true)
     expect(runs).toBe(runsAfterMount + 1)
+  })
+
+  /**
+   * Opening needs no measurement: `show` on IS present, so a reader folding
+   * the two answers once, in the flush `show` was written in. An effect
+   * writing the presence instead put the presence one pass behind `show`,
+   * and this reader ran twice for every open — the frame between them
+   * showing an open presence that was not there yet.
+   */
+  test('an open reaches a reader folding show and the presence in one pass', () => {
+    const [show, setShow] = createSignal(false)
+    const seen: string[] = []
+
+    createRoot((disposeRoot) => {
+      dispose = disposeRoot
+      element = document.createElement('div')
+      element.style.animationName = 'none'
+      document.body.appendChild(element)
+      const presence = createPresence({ show, element: () => element })
+      createEffect(
+        () => `${show()}/${presence.present()}`,
+        (pair) => {
+          seen.push(pair)
+        },
+      )
+    })
+    flush()
+    expect(seen).toEqual(['false/false'])
+
+    for (let open = 0; open < 3; open++) {
+      setShow(true)
+      flush()
+      expect(seen.at(-1)).toBe('true/true')
+      expect(takeDiagnostics()).toEqual([])
+
+      // And the close, which does measure: the element says it has no exit
+      // animation, so the reader runs once on `hiding` and once on the
+      // measurement — Solid's `info`, the cost of measuring, named for the
+      // effect that measures. Nothing on the repeats beyond that one.
+      setShow(false)
+      flush()
+      expect(seen.at(-1)).toBe('false/false')
+      expect(takeDiagnostics()).toEqual(
+        open === 0
+          ? ['[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState']
+          : [],
+      )
+    }
+
+    // Three opens, and every one of them one pass: three `true/true`.
+    expect(seen.filter((pair) => pair === 'true/true')).toHaveLength(3)
   })
 
   /**

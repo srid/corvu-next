@@ -74,6 +74,32 @@ OBSERVE.diagnostics.subscribe((event) => {
   raised.push({ event, stack: new Error().stack ?? '' })
 })
 
+/**
+ * The diagnostics raised so far, taken off the list the `afterEach` below
+ * judges. A test that EXPECTS a diagnostic — the one kind there is, a
+ * measurement's `info` relay tear, where an effect writes what it measured
+ * and a reader ran once before the measurement existed and once after —
+ * takes them and asserts the whole set, severity, code and name included.
+ * Nothing is allowed by name here: a test that takes them owns them, and
+ * anything it did not expect fails on its own assertion. Anything left
+ * behind still fails the test that raised it.
+ */
+export const takeDiagnostics = () => {
+  const events = raised
+  raised = []
+  return events.map(({ event }) => {
+    // A relay tear's subject is the reader that ran twice; what identifies
+    // the finding is the effect that relayed and the signal it wrote.
+    const relay = event.data?.['relay']
+    const wrote = event.data?.['wrote']
+    const where =
+      typeof relay === 'string' && typeof wrote === 'string'
+        ? `${relay} wrote ${wrote}`
+        : (event.nodeName ?? '')
+    return `[${event.severity}] ${event.code} ${where}`.trim()
+  })
+}
+
 afterEach(() => {
   if (raised.length === 0) return
   const events = raised
