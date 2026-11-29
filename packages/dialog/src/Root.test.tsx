@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import Dialog from '@src/index'
-import { createSignal, flush } from 'solid-js'
+import { createSignal, Errored, flush } from 'solid-js'
 import type { JSX } from '@solidjs/web'
 import { render } from '@solidjs/web'
 
@@ -260,5 +260,50 @@ describe('Dialog.Root defaults', () => {
       document.addEventListener = addEventListener
       document.removeEventListener = removeEventListener
     }
+  })
+
+  /**
+   * The mistake the message was written for: the content names a keyed
+   * context whose Root is somewhere else, or nowhere. The keyed context
+   * exists — the Root in the other tree created it — so the part is left
+   * asking a context with no provider above it, and what it must hear is
+   * which Root to wrap it in, not Solid's own "no default" error.
+   */
+  test('a dialog part outside its keyed Root says which Root to wrap it in', () => {
+    // A Root elsewhere in the page, which is what creates the keyed context.
+    mount(() => (
+      <Dialog contextId="elsewhere" initialOpen>
+        <Dialog.Portal contextId="elsewhere">
+          <Dialog.Content contextId="elsewhere">in its own tree</Dialog.Content>
+        </Dialog.Portal>
+      </Dialog>
+    ))
+
+    // Under a boundary, because an uncaught throw halts the whole graph and
+    // the boundary is where a consumer would read this anyway.
+    let caught: unknown = null
+    const orphan = document.createElement('div')
+    document.body.appendChild(orphan)
+    const disposeOrphan = render(
+      () => (
+        <Errored
+          fallback={(error) => {
+            caught = error()
+            return null
+          }}
+        >
+          <Dialog.Close contextId="elsewhere">close</Dialog.Close>
+        </Errored>
+      ),
+      orphan,
+    )
+    flush()
+
+    expect(String(caught)).toBe(
+      'Error: [corvu]: Dialog context with id "elsewhere" not found. Make sure to wrap Dialog components in <Dialog.Root contextId="elsewhere">',
+    )
+
+    disposeOrphan()
+    orphan.remove()
   })
 })

@@ -321,3 +321,14 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
   is given back when the component unmounts.
 - **`createControllableSignal` no longer forwards an `ownedWrite` option**: neither of its
   two opt-in callers wrote from a body, and the option had no other caller.
+- **A keyed context has an explicit empty default, so the library's own error is the one a
+  consumer reads.** `createKeyedContext` built every keyed context with the default it was
+  given, which is `undefined` for every caller, and in Solid 2 `undefined` means "no
+  default": `useContext` throws `ContextNotFoundError` — *"Context has no provider above
+  this read"* — before the component can check the value. Every caller is written for the
+  optional form, with an `if (!context)` branch and a message naming the Root to wrap the
+  component in (`<Dialog.Root contextId="…">`), and that branch was unreachable in the exact
+  case it was written for: a keyed context that exists, with no Root of that id above the
+  component. The context is created with `null` now, `useKeyedContext` answers `T | null`,
+  and `Root.test.tsx` reads the message from a boundary over a `Dialog.Close` whose Root is
+  in another tree.

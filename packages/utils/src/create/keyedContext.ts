@@ -8,14 +8,20 @@ const keyedContexts = new Map<string, Context<unknown>>()
  * @param key - The key of the context.
  * @param defaultValue - The default value of the context.
  * @returns ```typescript
- * Context<T | undefined>
+ * Context<T | null>
  * ```
  */
 const createKeyedContext = <T>(key: string, defaultValue?: T) => {
   if (keyedContexts.has(key)) {
-    return keyedContexts.get(key) as Context<T | undefined>
+    return keyedContexts.get(key) as Context<T | null>
   }
-  const keyedContext = createContext(defaultValue)
+  // `null`, never `undefined`: a context whose default is `undefined` is
+  // default-less in Solid 2, and `useContext` throws `ContextNotFoundError`
+  // outside a provider instead of answering. Every caller here is written
+  // for the optional form — they check the value and throw the error that
+  // says which Root to wrap the component in, which an `undefined` default
+  // makes unreachable.
+  const keyedContext = createContext<T | null>(defaultValue ?? null)
   keyedContexts.set(key, keyedContext as Context<unknown>)
   return keyedContext
 }
@@ -25,12 +31,12 @@ const createKeyedContext = <T>(key: string, defaultValue?: T) => {
  *
  * @param key - The key of the context.
  * @returns ```typescript
- * Context<T | undefined> | undefined
+ * Context<T | null> | undefined
  * ```
  */
 const getKeyedContext = <T>(key: string) => {
   const keyedContext = keyedContexts.get(key)
-  return keyedContext as Context<T | undefined> | undefined
+  return keyedContext as Context<T | null> | undefined
 }
 
 /**
@@ -38,13 +44,15 @@ const getKeyedContext = <T>(key: string) => {
  *
  * @param key - The key of the context.
  * @returns ```typescript
- * T | undefined
+ * T | null
  * ```
+ * `null` both when no context was created for the key and when no provider
+ * for it is an ancestor.
  */
 const useKeyedContext = <T>(key: string) => {
   const keyedContext = keyedContexts.get(key)
-  if (!keyedContext) return undefined
-  return useContext(keyedContext) as T | undefined
+  if (!keyedContext) return null
+  return useContext(keyedContext) as T | null
 }
 
 export { createKeyedContext, getKeyedContext, useKeyedContext }

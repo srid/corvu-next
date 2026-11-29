@@ -313,6 +313,12 @@ const ctx = useContext(Ctx)
 if (ctx === null) throw new Error('Missing provider')
 ```
 
+A factory that passes a default along has the same rule, and it is easy to miss there: the
+parameter is optional, so every caller that omits it builds a default-less context and the
+`if (!ctx)` branch below it — the one with the message naming the provider to wrap the
+component in — is never reached. `createKeyedContext` passes `defaultValue ?? null` for
+that reason.
+
 ---
 
 ## 4. Split-Phase Effect Migration
