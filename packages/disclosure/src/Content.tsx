@@ -58,12 +58,11 @@ const DisclosureContent = <T extends ValidComponent = 'div'>(
 
   const context = useInternalDisclosureContext(typedProps.contextId)
 
+  // Gated on the presence alone: it already means "expanded, or still
+  // playing its exit animation", and it lands one pass after `expanded` — a
+  // fold of the two would run twice for one write of `expanded`.
   const show = () =>
-    some(
-      context.expanded,
-      () => typedProps.forceMount,
-      context.contentPresent,
-    )
+    some(() => typedProps.forceMount, context.contentPresent)
 
   const contentWidth = createMemo(() => {
     const contentSize = context.contentSize()

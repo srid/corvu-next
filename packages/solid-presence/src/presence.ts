@@ -1,11 +1,9 @@
 import { access, type MaybeAccessor } from '@corvu-next/utils/reactivity'
-import {
-  type Accessor,
-  createEffect,
-  createMemo,
-  createSignal,
-  untrack,
-} from 'solid-js'
+import { type Accessor, createEffect, createSignal, untrack } from 'solid-js'
+
+/** Whether the element is in the DOM, and why: `hiding` is present, with an
+ *  exit animation still playing. */
+type PresenceState = 'present' | 'hiding' | 'hidden'
 
 /**
  * Manages the presence of an element in the DOM while being aware of pending animations.
@@ -22,106 +20,64 @@ import {
 const createPresence = (props: {
   show: MaybeAccessor<boolean>
   element: MaybeAccessor<HTMLElement | null>
-  onStateChange?: (state: 'present' | 'hiding' | 'hidden') => void
+  onStateChange?: (state: PresenceState) => void
 }): {
   present: Accessor<boolean>
-  state: Accessor<'present' | 'hiding' | 'hidden'>
+  state: Accessor<PresenceState>
 } => {
-  const refStyles = createMemo(() => {
-    const element = access(props.element)
-    if (!element) return
-    return getComputedStyle(element)
-  })
-
-  const getAnimationName = () => {
-    return refStyles()?.animationName ?? 'none'
-  }
+  /** The element the presence follows, as a plain reference: the measurement
+   *  below runs in an apply phase, where reading the prop would be an
+   *  untracked read. The effect that follows the prop keeps it, and is
+   *  created first so that an element arriving in the same flush is already
+   *  here when the measurement runs. */
+  let currentElement: HTMLElement | null = null
 
   /** The animation the element last started playing, from its own
    *  `animationstart` event: plain state, because a DOM event is not a
-   *  reactive source and the only reader is the state below, at the one
-   *  moment `show` turns off. */
+   *  reactive source, and the only reader is the measurement below, at the
+   *  one moment `show` turns off. */
   let startedAnimationName = 'none'
 
-  /** Whether the exit animation this hiding is waiting for has finished,
-   *  with the signal beside it that tells the state to look again. The flag
-   *  is plain state the listener owns; the signal carries nothing but the
-   *  fact that it changed. */
-  let exitAnimationEnded = false
-  const [exitAnimationTick, setExitAnimationTick] = createSignal(0)
+  /** The state, and the plain copy every writer decides from — reading the
+   *  signal in an apply phase or in an event listener would be an untracked
+   *  read, and both writers below keep the two in step. The initial read of
+   *  `show` is the seed, not a dependency: the effect is what follows it. */
+  let state: PresenceState = untrack(() => access(props.show))
+    ? 'present'
+    : 'hidden'
+  const [presentState, setPresentState] = createSignal<PresenceState>(state)
 
-  /**
-   * The presence, derived rather than kept in sync by an effect. An effect
-   * that writes state readers depend on makes them run twice for one write
-   * of `show` — once against the stale state, once after the write landed
-   * (`EFFECT_RELAY_TEAR`) — so `<Show when={present()}>` painted the frame
-   * `show` flipped in with the presence of the frame before. As a memo the
-   * presence is answered in the flush `show` changes in.
-   *
-   * `show` decides everything but one case: turning it off while the
-   * element has an exit animation to play, which keeps the element present
-   * as `hiding` until the animation ends. That one case is what the
-   * previous state and the listeners below are for.
-   */
-  const presentState = createMemo<'present' | 'hiding' | 'hidden'>((prev) => {
-    const show = access(props.show)
-    // Read so that the end of an exit animation re-derives the state.
-    exitAnimationTick()
-
-    if (show) {
-      exitAnimationEnded = false
-      return 'present'
-    }
-    if (prev === undefined || prev === 'hidden') return 'hidden'
-    if (prev === 'hiding') return exitAnimationEnded ? 'hidden' : 'hiding'
-
-    const currentAnimationName = getAnimationName()
-    if (currentAnimationName === 'none' || refStyles()?.display === 'none') {
-      return 'hidden'
-    }
-    // An exit animation is one the element has not started playing yet: the
-    // name under the hidden state differs from the one that last started.
-    if (startedAnimationName === currentAnimationName) return 'hidden'
-
-    exitAnimationEnded = false
-    return 'hiding'
-  })
-
-  /** The state the consumer has been told about. The state a presence is
-   *  created in is not a change, so it is seeded here and never announced. */
-  let announcedState = untrack(presentState)
-
-  createEffect(presentState, (state) => {
-    if (state === announcedState) return
-    announcedState = state
-    props.onStateChange?.(state)
-  })
+  /** The one way the state moves. The state a presence is already in is not
+   *  a change, so the consumer hears about changes only — the state it was
+   *  created in included. */
+  const changeState = (next: PresenceState) => {
+    if (next === state) return
+    state = next
+    setPresentState(next)
+    props.onStateChange?.(next)
+  }
 
   // The element's own animation events: `animationstart` records what is
-  // playing, and the end of an exit animation releases the hiding above.
+  // playing, and the end of an exit animation ends the hiding.
   createEffect(
     () => access(props.element),
     (element) => {
+      currentElement = element
       if (!element) return
 
       const handleAnimationStart = (event: AnimationEvent) => {
         if (event.target === element) {
-          startedAnimationName = getAnimationName()
+          startedAnimationName = getComputedStyle(element).animationName
         }
       }
 
       const handleAnimationEnd = (event: AnimationEvent) => {
-        const currentAnimationName = getAnimationName()
-        const isCurrentAnimation = currentAnimationName.includes(
-          event.animationName,
-        )
         if (
           event.target === element &&
-          isCurrentAnimation &&
-          untrack(presentState) === 'hiding'
+          state === 'hiding' &&
+          getComputedStyle(element).animationName.includes(event.animationName)
         ) {
-          exitAnimationEnded = true
-          setExitAnimationTick((tick) => tick + 1)
+          changeState('hidden')
         }
       }
 
@@ -134,6 +90,50 @@ const createPresence = (props: {
         element.removeEventListener('animationcancel', handleAnimationEnd)
         element.removeEventListener('animationend', handleAnimationEnd)
       }
+    },
+  )
+
+  /**
+   * `show` decides the state in every case but one: turning it off while the
+   * element has an exit animation to play keeps the element present, as
+   * `hiding`, until that animation ends.
+   *
+   * Which animation the element has to play is a MEASUREMENT of its computed
+   * style, and an exit animation is declared for the state the element is
+   * moving to — `[data-closed]`, a closed class — so the measurement is only
+   * true once this flush's DOM writes have landed. That is why it sits in an
+   * apply phase: a derivation of `show` runs before the attributes it would
+   * have to read, which the same flush writes, so it samples the element as
+   * it still looks — no exit animation yet — and unmounts it before the
+   * animation ever starts.
+   */
+  createEffect(
+    () => access(props.show),
+    (show) => {
+      if (show) {
+        // The animation an exit animation is told apart from is the one that
+        // starts while the element is open; the last exit animation is not
+        // it.
+        startedAnimationName = 'none'
+        changeState('present')
+        return
+      }
+      if (state === 'hidden') return
+
+      const element = currentElement
+      const styles = element === null ? null : getComputedStyle(element)
+      const animationName = styles?.animationName ?? 'none'
+      if (
+        animationName === 'none' ||
+        styles?.display === 'none' ||
+        // An exit animation is one the element has not started playing yet:
+        // the name it carries now differs from the one that last started.
+        animationName === startedAnimationName
+      ) {
+        changeState('hidden')
+        return
+      }
+      changeState('hiding')
     },
   )
 

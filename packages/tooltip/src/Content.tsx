@@ -1,5 +1,5 @@
 import { combineStyle, type ElementOf, type Ref } from '@corvu-next/utils/dom'
-import { createMemo, omit, Show } from 'solid-js'
+import { omit, Show } from 'solid-js'
 import type { JSX, ValidComponent } from '@solidjs/web'
 import { Dynamic, type DynamicProps } from '@corvu-next/utils/dynamic'
 import { mergeRefs, some } from '@corvu-next/utils/reactivity'
@@ -58,17 +58,19 @@ const TooltipContent = <T extends ValidComponent = 'div'>(
 
   const context = useInternalTooltipContext((props as TooltipContentProps).contextId)
 
+  // Gated on the presence alone: it already means "open, or still playing
+  // its exit animation", and it lands one pass after `open` — a fold of the
+  // two would run twice for one write of `open`.
   const show = () =>
-    some(context.open, () => (props as TooltipContentProps).forceMount, context.contentPresent)
-
-  const enableDismissible = createMemo(
-    () => context.open() || context.contentPresent(),
-  )
+    some(
+      () => (props as TooltipContentProps).forceMount,
+      context.contentPresent,
+    )
 
   return (
     <Dismissible
       element={context.contentRef}
-      enabled={enableDismissible()}
+      enabled={context.open()}
       dismissibleId={context.tooltipId()}
       onDismiss={() => context.setOpen(false)}
       dismissOnEscapeKeyDown={context.closeOnEscapeKeyDown}

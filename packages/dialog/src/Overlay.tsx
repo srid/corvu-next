@@ -53,8 +53,14 @@ const DialogOverlay = <T extends ValidComponent = 'div'>(
 
   const context = useInternalDialogContext((props as DialogOverlayProps).contextId)
 
+  // Gated on the presence alone: it already means "open, or still playing
+  // its exit animation", and it lands one pass after `open` — a fold of the
+  // two would run twice for one write of `open`.
   const show = () =>
-    some(context.open, () => (props as DialogOverlayProps).forceMount, context.overlayPresent)
+    some(
+      () => (props as DialogOverlayProps).forceMount,
+      context.overlayPresent,
+    )
 
   return (
     <Show when={show()}>

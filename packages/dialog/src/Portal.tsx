@@ -26,9 +26,11 @@ const DialogPortal = (
 
   const context = useInternalDialogContext(props.contextId)
 
+  // Gated on the presences alone: each already means "open, or still
+  // playing its exit animation", and they land one pass after `open` — a
+  // fold of the two would run twice for one write of `open`.
   const show = () =>
     some(
-      context.open,
       () => props.forceMount,
       context.contentPresent,
       context.overlayPresent,

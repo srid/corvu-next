@@ -235,11 +235,21 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
     measurement and the style closed a cycle that settled in three flushes, each rendering the
     drawer at an intermediate place. The drawer's own transform, transition duration and transition
     size are written to the element now; the consumer's `style` still goes through the spread.
-  - **The presence of an element** is derived from `show` rather than written to by an effect. The
-    effect made every reader run twice for one write of `show` — once against the presence of the
-    frame before — so `<Show when={present()}>` painted a frame of the old presence under the new
-    `show`. The one case `show` does not decide, an exit animation still playing, is carried by the
-    previous state and the element's own animation events.
+  - **The presence of an element is decided where its animation can be measured.** Whether a
+    closing element has an exit animation to play is a measurement of its computed style, and an
+    exit animation is declared for the state the element is MOVING to — `[data-closed]`, a closed
+    class — so the measurement is only true once the flush's DOM writes have landed. A derivation
+    of `show` runs before them, because the same flush writes them: it sampled the element as it
+    still looked, found no animation, and unmounted the element before its exit animation could
+    start. The state is written from the apply phase of an effect over `show` now, which runs
+    after those writes, with the element read from a plain reference; `presence.test.tsx` pins an
+    exit animation declared on the closed element reaching `hiding` and ending on `animationend`.
+    The mount gates read the presence ALONE for the same reason: the presence answers one pass
+    after `open`, so a gate folding the two would run twice for one write of `open`, the first
+    time against the presence of the pass before. A dialog's and a tooltip's dismissible layer is
+    enabled while it is open rather than while its content is still present — a content playing
+    its exit animation is closed already — which keeps the content element's props a function of
+    `open` alone, applied once per change.
   - **The dismissible layer stacks** are the layers that are enabled: a layer registers its id and a
     derivation of when it last turned on, both read where a stack is read, and leaves the registry
     when it unmounts. A stack an effect wrote made every reader run twice for one write of

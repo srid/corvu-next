@@ -1,5 +1,5 @@
 import { combineStyle, type ElementOf, type Ref } from '@corvu-next/utils/dom'
-import { createMemo, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import type { JSX, ValidComponent } from '@solidjs/web'
 import { Dynamic, type DynamicProps } from '@corvu-next/utils/dynamic'
 import { mergeRefs, some } from '@corvu-next/utils/reactivity'
@@ -59,17 +59,21 @@ const DialogContent = <T extends ValidComponent = 'div'>(
 
   const context = useInternalDialogContext(props.contextId)
 
+  // The presence answers "open, or still playing its exit animation" on its
+  // own, and it answers it from the phase that can measure the element —
+  // one pass after `open` is written. Folding `open` in beside it would run
+  // this twice for one write of `open`, the first time against the presence
+  // of the pass before.
   const show = () =>
-    some(context.open, () => (props as DialogContentProps).forceMount, context.contentPresent)
-
-  const enableDismissible = createMemo(
-    () => context.open() || context.contentPresent(),
-  )
+    some(
+      () => (props as DialogContentProps).forceMount,
+      context.contentPresent,
+    )
 
   return (
     <Dismissible
       element={context.contentRef}
-      enabled={enableDismissible()}
+      enabled={context.open()}
       dismissibleId={context.dialogId()}
       onDismiss={() => context.setOpen(false)}
       dismissOnEscapeKeyDown={context.closeOnEscapeKeyDown}

@@ -5,6 +5,7 @@ import { render } from '@solidjs/web'
 
 let dispose: (() => void) | null = null
 let element: HTMLElement | null = null
+let sheet: HTMLStyleElement | null = null
 
 const mountPresence = (show: () => boolean) =>
   createRoot((disposeRoot) => {
@@ -17,8 +18,10 @@ const mountPresence = (show: () => boolean) =>
 afterEach(() => {
   dispose?.()
   element?.remove()
+  sheet?.remove()
   dispose = null
   element = null
+  sheet = null
 })
 
 describe('createPresence', () => {
@@ -170,5 +173,65 @@ describe('createPresence', () => {
     expect(visible()).toBe(true)
     expect(present()).toBe(true)
     expect(runs).toBe(runsAfterMount + 1)
+  })
+
+  /**
+   * What the measurement exists for: the exit animation is declared for the
+   * CLOSED element (`[data-closed]`, the shape every corvu content has), and
+   * the attribute that closes it is written in the same flush as `show`
+   * turns off. A decision taken before that write samples the element as it
+   * still looks — open, with no animation — and unmounts it before its exit
+   * animation can start.
+   */
+  test('an exit animation declared on the closed element is waited for', () => {
+    sheet = document.createElement('style')
+    sheet.textContent =
+      '.panel { animation-name: none; } .panel[data-closed] { animation-name: fade-out; animation-duration: 200ms; }'
+    document.head.appendChild(sheet)
+
+    const onStateChange = vi.fn()
+    const [show, setShow] = createSignal(true)
+    const [panel, setPanel] = createSignal<HTMLElement | null>(null)
+    let state!: () => 'present' | 'hiding' | 'hidden'
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    dispose = render(() => {
+      const presence = createPresence({
+        show,
+        element: panel,
+        onStateChange,
+      })
+      state = presence.state
+      return (
+        <div
+          class="panel"
+          ref={setPanel}
+          data-open={show() ? '' : undefined}
+          data-closed={show() ? undefined : ''}
+        />
+      )
+    }, container)
+    flush()
+
+    expect(state()).toBe('present')
+
+    setShow(false)
+    flush()
+
+    // The element carries `data-closed` now, so the animation it has to play
+    // is the exit animation: it stays present until that animation ends.
+    expect(state()).toBe('hiding')
+    expect(onStateChange).toHaveBeenLastCalledWith('hiding')
+
+    panel()!.dispatchEvent(
+      new AnimationEvent('animationend', { animationName: 'fade-out' }),
+    )
+    flush()
+
+    expect(state()).toBe('hidden')
+    expect(onStateChange).toHaveBeenLastCalledWith('hidden')
+
+    container.remove()
   })
 })

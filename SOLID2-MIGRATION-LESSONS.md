@@ -2091,8 +2091,9 @@ of the same signal in one function — `@corvu-next/drawer`'s `Content` and
 first (`@corvu-next/resizable`'s drag reads the sizes it started from once and derives
 every move from that cached list, its handle's blur reads `hovered` before writing
 `focused`, `@corvu-next/list`'s keyboard handler reads `active` once and writes once), and
-`@corvu-next/presence` only reads its state in an animation event, which is a later frame
-than the effect that wrote it.
+`@corvu-next/presence` keeps the state it decides from in a plain variable beside the
+signal: its apply phase and its animation listeners both read that one, and both write the
+pair together.
 
 ---
 
@@ -2229,7 +2230,10 @@ flip — not only by toggling a signal, which passes either way.
 ### Where This Applies
 
 Any split-phase effect that detects a change rather than just applying a value, and whose
-compute reads more than the thing it is detecting.
+compute reads more than the thing it is detecting. The narrower answer, which
+`@corvu-next/presence` takes now, is to leave the compute reading the one thing — the
+apply phase then runs once per committed change of it, and nothing has to be threaded
+anywhere.
 
 ---
 
