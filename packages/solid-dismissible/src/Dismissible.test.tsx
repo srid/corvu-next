@@ -169,7 +169,7 @@ describe('Dismissible', () => {
     flush()
     expect(activeDismissibles()).toEqual(['b'])
 
-    // Re-enabling A takes a fresh stamp, so A is back on top.
+    // A turning on again is new to the stack, so A is back on top.
     setEnabledA(true)
     flush()
     expect(activeDismissibles()).toEqual(['b', 'a'])

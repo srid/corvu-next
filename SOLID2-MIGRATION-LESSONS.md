@@ -2017,9 +2017,9 @@ of the same signal in one function — `@corvu-next/drawer`'s `Content` and
 first (`@corvu-next/resizable`'s drag reads the sizes it started from once and derives
 every move from that cached list, its handle's blur reads `hovered` before writing
 `focused`, `@corvu-next/list`'s keyboard handler reads `active` once and writes once), and
-`@corvu-next/presence` keeps the state it decides from in a plain variable beside the
-signal: its apply phase and its animation listeners both read that one, and both write the
-pair together.
+`@corvu-next/presence`'s animation listeners read the state they decide from directly: a DOM
+listener is neither a tracking scope nor a strict-read window, so the signal is read where it
+is written.
 
 ---
 
@@ -2157,9 +2157,9 @@ flip — not only by toggling a signal, which passes either way.
 
 Any split-phase effect that detects a change rather than just applying a value, and whose
 compute reads more than the thing it is detecting. The narrower answer, which
-`@corvu-next/presence` takes now, is to leave the compute reading the one thing — the
-apply phase then runs once per committed change of it, and nothing has to be threaded
-anywhere.
+`@corvu-next/presence` takes now, is to DERIVE the edge: its compute is a pure fold of
+`show` counting the closes, so the apply phase runs once per close, never for an open, and
+nothing about the previous pass has to be threaded or mirrored anywhere.
 
 ---
 

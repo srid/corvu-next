@@ -3,6 +3,7 @@ import {
   type Component,
   createContext,
   createMemo,
+  createRoot,
   createSignal,
   createUniqueId,
   omit,
@@ -17,30 +18,36 @@ import { isFunction } from '@corvu-next/utils'
 
 /** What a layer tells the stacks about itself: both are read where the stack
  *  is read, so a layer that is enabled, or renamed, is in the stack in the
- *  flush that changed it. `enabledSince` says when the layer last turned on,
- *  and is `undefined` while it is off. */
+ *  flush that changed it. */
 type LayerRegistration = {
   id: Accessor<string>
-  enabledSince: Accessor<number | undefined>
+  enabled: Accessor<boolean>
 }
 
-/** Handed out in the order layers turn on, so the greatest one is the layer
- *  enabled last. */
-let enableStamp = 0
-
-/** The ids of the enabled layers of a stack, the one enabled last — the one
- *  on top — last. A layer that is re-enabled takes a fresh stamp and so
- *  moves back to the top, which is what decides the stack: not the order
- *  the layers were created in, which for layers that mount up front and only
- *  flip `enabled` is no order at all. */
-const enabledLayers = (registrations: LayerRegistration[]) =>
-  registrations
-    .flatMap((layer) => {
-      const since = layer.enabledSince()
-      return since === undefined ? [] : [{ since, id: layer.id() }]
-    })
-    .sort((a, b) => a.since - b.since)
-    .map((layer) => layer.id)
+/** The ids of the enabled layers of a stack, the one that turned on last —
+ *  the one on top — last.
+ *
+ *  ONE FOLD, and a pure one: the order of the pass before is the memo's own
+ *  previous value, so a layer that is still on keeps its place, a layer
+ *  that has just turned on goes on top, and a layer that is off or gone
+ *  leaves. A layer turned off and on again is new to the stack and so is
+ *  back on top. That is what decides the stack — not the order the layers
+ *  were created in, which for layers that mount up front and only flip
+ *  `enabled` is no order at all. */
+const createEnabledLayers = (
+  registrations: Accessor<LayerRegistration[]>,
+): Accessor<string[]> =>
+  createMemo<string[]>((previous = []) => {
+    const on = registrations().flatMap((layer) =>
+      layer.enabled() ? [layer.id()] : [],
+    )
+    const kept = previous.filter((id) => on.includes(id))
+    const next = [...kept, ...on.filter((id) => !kept.includes(id))]
+    return next.length === previous.length &&
+      next.every((id, index) => id === previous[index])
+      ? previous
+      : next
+  })
 
 type DismissibleContextValue = {
   layers: Accessor<string[]>
@@ -51,8 +58,8 @@ const DismissibleContext = createContext<DismissibleContextValue | null>(null)
 
 /** Adds a layer to a list for as long as the component that calls this
  *  lives. The list is membership only — which layers exist — and carries no
- *  meaningful order: what orders the stack is each layer's `enabledSince`
- *  stamp, read where the stack is read. */
+ *  meaningful order: what orders the stack is the fold above, over each
+ *  layer's `enabled`, read where the stack is read. */
 const registerLayerIn = (
   setRegistrations: (
     update: (registrations: LayerRegistration[]) => LayerRegistration[],
@@ -107,7 +114,7 @@ const Dismissible: Component<DismissibleProps> = (props) => {
     { ownedWrite: true },
   )
 
-  const layers = () => enabledLayers(registrations())
+  const layers = createEnabledLayers(registrations)
 
   return (
     <DismissibleContext
@@ -123,13 +130,16 @@ const Dismissible: Component<DismissibleProps> = (props) => {
 }
 
 /** Every dismissible layer on the page. Membership only; the stack order
- *  comes from each layer's `enabledSince` stamp. */
+ *  comes from the fold over their `enabled`. */
 const [dismissibleRegistrations, setDismissibleRegistrations] = createSignal<
   LayerRegistration[]
 >([], { ownedWrite: true })
 
-/** The ids of the layers that are enabled, the one on top last. */
-const activeDismissibles = () => enabledLayers(dismissibleRegistrations())
+/** The ids of the layers that are enabled, the one on top last. The page's
+ *  stack outlives every layer on it, so its fold is rooted here. */
+const activeDismissibles = createRoot(() =>
+  createEnabledLayers(dismissibleRegistrations),
+)
 
 const DismissibleLayer: Component<DismissibleProps> = (props) => {
   const defaultedProps = mergeDefaults(
@@ -167,15 +177,10 @@ const DismissibleLayer: Component<DismissibleProps> = (props) => {
 
   /** What this layer is, read wherever a stack is read: an id a consumer
    *  changes, or an `enabled` they flip, reaches both stacks in that flush,
-   *  and the layer leaves them when it unmounts. The stamp is taken the
-   *  first time `enabled` is on and dropped when it goes off, so it says
-   *  when this layer last turned on. */
-  const enabledSince = createMemo<number | undefined>((prev) =>
-    defaultedProps.enabled ? (prev ?? ++enableStamp) : undefined,
-  )
+   *  and the layer leaves them when it unmounts. */
   const registration: LayerRegistration = {
     id: () => defaultedProps.dismissibleId,
-    enabledSince,
+    enabled: () => defaultedProps.enabled,
   }
   context.registerLayer(registration)
   registerLayerIn(setDismissibleRegistrations, registration)

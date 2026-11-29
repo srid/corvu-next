@@ -243,27 +243,33 @@ All packages now target the stable Solid 2 release line instead of `2.0.0-beta.1
     declared for the state the element is MOVING to (`[data-closed]`, a closed class), so it is
     only true once the flush's DOM writes have landed: a derivation runs before them, sampled
     the element as it still looked, found no animation, and unmounted it before its exit
-    animation could start. The measurement is the apply phase of `createPresence.exit`, an
-    effect over `show` whose function takes no value and reads a plain element reference; it
-    writes `hidden` when there is nothing to wait for, and when there is, the element's own
-    `animationend` / `animationcancel` do. A close therefore costs Solid's one `info`
+    animation could start. The measurement is the apply phase of `createPresence.exit`, whose
+    compute is a PURE FOLD of `show` counting the closes — so it runs once per close and never
+    for an open — and whose function takes no value and reads a plain element reference. It
+    writes `hidden` when there is nothing to wait for, including when there is no element at
+    all, and when there is an exit animation to play the element's own `animationend` /
+    `animationcancel` write it. A close therefore costs Solid's one `info`
     `EFFECT_RELAY_TEAR` naming that effect — the cost of measuring — and an open costs nothing;
     `presence.test.tsx` pins both, three opens with the drain empty and a close with that one
-    finding, and pins an exit animation reaching `hiding` and ending on `animationend`.
+    finding, and pins an exit animation reaching `hiding` and ending on `animationend`, and a
+    presence with no element closing to `hidden`.
     The mount gates read the presence ALONE, and a dialog's and a tooltip's dismissible layer is
     enabled while it is open rather than while its content is still present — a content playing
     its exit animation is closed already — which keeps the content element's props a function of
     `open` alone, applied once per change.
-  - **The dismissible layer stacks** are the layers that are enabled: a layer registers its id and a
-    derivation of when it last turned on, both read where a stack is read, and leaves the registry
-    when it unmounts. A stack an effect wrote made every reader run twice for one write of
+  - **The dismissible layer stacks** are the layers that are enabled: a layer registers its id and
+    whether it is on, both read where a stack is read, and leaves the registry when it unmounts. A
+    stack an effect wrote made every reader run twice for one write of
     `enabled`, so the frame a dialog opened in still named the layer below it as the last one. A
     stack is ordered by when each layer became enabled, as `solid-dismissible` orders it: the layer
-    enabled last is the layer on top, and a layer turned off and on again goes back on top. Mount
+    enabled last is the layer on top, and a layer turned off and on again goes back on top. That
+    order is ONE PURE FOLD over the registrations, whose previous value is the order of the pass
+    before — a layer still on keeps its place, one that just turned on goes on top, one that is
+    off or gone leaves — rather than a counter a compute bumped. Mount
     order decides nothing, because a consumer that mounts every layer up front and only flips
     `enabled` mounts them in no meaningful order.
-  - **The stack of utilities preventing scroll** is derived the same way, from when each utility
-    became enabled: the one enabled last is the one that listens, so the dialog behind an open
+  - **The stack of utilities preventing scroll** is folded the same way: the one enabled last is
+    the one that listens, so the dialog behind an open
     dialog never cancels a wheel or touch event inside it.
   - **A resizable handle registers itself from its effect's callback**, not from the compute that
     gathers what the registration needs. Registering pairs the handle with the touching handles of

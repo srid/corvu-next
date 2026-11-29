@@ -302,4 +302,32 @@ describe('createPresence', () => {
 
     container.remove()
   })
+
+  /**
+   * A consumer that renders no element at all — a `Dialog.Root` without an
+   * overlay — still closes. There is no element to carry an exit animation,
+   * so there is nothing to wait for: the close reaches `hidden` instead of
+   * latching at `hiding` for the life of the primitive.
+   */
+  test('a presence with no element closes to hidden', () => {
+    const [show, setShow] = createSignal(true)
+    const onStateChange = vi.fn()
+
+    const { present, state } = createRoot((disposeRoot) => {
+      dispose = disposeRoot
+      return createPresence({ show, element: () => null, onStateChange })
+    })
+
+    expect(state()).toBe('present')
+
+    setShow(false)
+    flush()
+
+    expect(state()).toBe('hidden')
+    expect(present()).toBe(false)
+    expect(onStateChange).toHaveBeenLastCalledWith('hidden')
+    expect(takeDiagnostics()).toEqual([
+      '[info] EFFECT_RELAY_TEAR createPresence.exit wrote createPresence.presentState',
+    ])
+  })
 })

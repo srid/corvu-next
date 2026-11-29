@@ -2,7 +2,7 @@ import { access, type MaybeAccessor } from '@corvu-next/utils/reactivity'
 import {
   type Accessor,
   createEffect,
-  createRenderEffect,
+  createMemo,
   createSignal,
   untrack,
 } from 'solid-js'
@@ -66,20 +66,9 @@ const createPresence = (props: {
     { name: 'createPresence.presentState' },
   )
 
-  /** The state as plain data, for the measurement below: its apply phase
-   *  has to know whether this change is the close it measures for, and
-   *  reading the signal there would be an untracked read. It is recorded
-   *  from a RENDER effect, which runs before every apply phase of the same
-   *  pass — a plain effect would be ordered against the measurement by the
-   *  graph, not by this file. */
-  let state = untrack(presentState)
-  createRenderEffect(presentState, (next) => {
-    state = next
-  })
-
   /** The state the consumer has been told about. The state a presence is
    *  created in is not a change, so it is seeded here and never announced. */
-  let announcedState = state
+  let announcedState = untrack(presentState)
 
   createEffect(presentState, (next) => {
     if (next === announcedState) return
@@ -139,33 +128,44 @@ const createPresence = (props: {
    * still looks — no exit animation yet — and unmounts it before the
    * animation ever starts.
    *
-   * The decision to measure is derived: the compute is `show`, read where
-   * it can be tracked, and the function takes no value — it reads the plain
-   * reference and the plain state beside it, and measures. The state tells
-   * it which change this is: only a close leaves the element `hiding`, and
-   * nothing is measured when `show` turns back on.
+   * Which pass measures is DERIVED, by a pure fold of `show` that counts the
+   * closes: the measurement runs once per close and never for an open, and
+   * no copy of the state has to be kept outside the graph to tell the two
+   * apart.
    */
+  const edge = createMemo((prev?: { shown: boolean; closes: number }) => {
+    const shown = access(props.show)
+    return {
+      shown,
+      closes: (prev?.closes ?? 0) + (prev?.shown === true && !shown ? 1 : 0),
+    }
+  })
+  const closes = createMemo(() => edge().closes)
+
   createEffect(
-    () => access(props.show),
+    closes,
     () => {
       const element = currentElement
-      if (state !== 'hiding' || element === null) return
-      const styles = getComputedStyle(element)
-      const animationName = styles.animationName
-      if (
-        animationName === 'none' ||
-        styles.display === 'none' ||
-        // An exit animation is one the element has not started playing yet:
-        // the name it carries now differs from the one that last started.
-        animationName === startedAnimationName
-      ) {
-        startedAnimationName = 'none'
-        setPresentState('hidden')
+      if (element !== null) {
+        const styles = getComputedStyle(element)
+        const animationName = styles.animationName
+        if (
+          animationName !== 'none' &&
+          styles.display !== 'none' &&
+          // An exit animation is one the element has not started playing
+          // yet: the name it carries now differs from the one that last
+          // started. Until it ends the element stays `hiding`, and
+          // `animationend` / `animationcancel` end the hiding.
+          animationName !== startedAnimationName
+        ) {
+          return
+        }
       }
-      // Otherwise the element has an exit animation to play, and
-      // `animationend` / `animationcancel` end the hiding.
+      // No element to animate, or nothing for it to play: the close is over.
+      startedAnimationName = 'none'
+      setPresentState('hidden')
     },
-    { name: 'createPresence.exit' },
+    { defer: true, name: 'createPresence.exit' },
   )
 
   return {

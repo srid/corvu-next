@@ -14,6 +14,7 @@ import {
   type Accessor,
   createEffect,
   createMemo,
+  createRoot,
   createSignal,
   createUniqueId,
   onCleanup,
@@ -24,40 +25,44 @@ import { contains } from '@corvu-next/utils/dom'
 import createStyle from '@corvu-next/utils/create/style'
 import { getScrollAtLocation } from '@corvu-next/utils/scroll'
 
-/** One utility on the page, and when it last turned on: `enabledSince` is a
- *  derivation read where the stack is read, so a utility turning on or off
- *  is in the stack in that flush: a stack an effect wrote instead made every
- *  reader run twice for one write of `enabled` (`EFFECT_RELAY_TEAR`), the
- *  first time against the stack as it was. */
+/** One utility on the page, and whether it is on: `enabled` is a derivation
+ *  read where the stack is read, so a utility turning on or off is in the
+ *  stack in that flush: a stack an effect wrote instead made every reader
+ *  run twice for one write of `enabled` (`EFFECT_RELAY_TEAR`), the first
+ *  time against the stack as it was. */
 type PreventScrollRegistration = {
   id: string
-  enabledSince: Accessor<number | undefined>
+  enabled: Accessor<boolean>
 }
 
 const [preventScrollRegistrations, setPreventScrollRegistrations] =
   createSignal<PreventScrollRegistration[]>([], { ownedWrite: true })
 
-/** Handed out in the order utilities turn on, so the greatest one is the one
- *  enabled last. */
-let enableStamp = 0
+/** The id of the utility that turned on last, or `null` while none is on.
+ *
+ *  ONE FOLD, and a pure one: the order of the pass before is the memo's own
+ *  previous value, so a utility that is still on keeps its place, one that
+ *  has just turned on goes on top, and one that is off or gone leaves. A
+ *  utility turned off and on again is new to the stack and so is back on
+ *  top. That is what decides it — not the order the utilities were created
+ *  in, which for a page whose dialogs all mount up front is no order at
+ *  all. The stack outlives every utility on it, so its fold is rooted
+ *  here. */
+const topPreventScroll = createRoot(() => {
+  const stack = createMemo<string[]>((previous = []) => {
+    const on = preventScrollRegistrations().flatMap((entry) =>
+      entry.enabled() ? [entry.id] : [],
+    )
+    const kept = previous.filter((id) => on.includes(id))
+    const next = [...kept, ...on.filter((id) => !kept.includes(id))]
+    return next.length === previous.length &&
+      next.every((id, index) => id === previous[index])
+      ? previous
+      : next
+  })
+  return () => stack().at(-1) ?? null
+})
 
-/** Whether this utility is the one enabled last: only that one listens, so
- *  the listeners of the dialog behind a dialog do nothing. A utility that is
- *  re-enabled takes a fresh stamp and so moves to the top of the stack,
- *  which is what decides it — not the order the utilities were created in,
- *  which for a page whose dialogs all mount up front is no order at all. */
-const isActive = (id: string) => {
-  let topId: string | undefined
-  let top = 0
-  for (const entry of preventScrollRegistrations()) {
-    const since = entry.enabledSince()
-    if (since !== undefined && since > top) {
-      top = since
-      topId = entry.id
-    }
-  }
-  return topId === id
-}
 
 /** Everything the body-style effect's apply phase styles the body from. */
 type BodyStyleInput = {
@@ -106,15 +111,11 @@ const createPreventScroll = (props: {
   let currentTouchStartAxis: Axis | null = null
   let currentTouchStartDelta: number | null = null
 
-  // This utility's place in the stack, for as long as it lives. The stamp is
-  // taken the first time `enabled` is on and dropped when it goes off, so it
-  // says when this utility last turned on.
-  const enabledSince = createMemo<number | undefined>((prev) =>
-    access(props.enabled ?? true) ? (prev ?? ++enableStamp) : undefined,
-  )
+  // This utility's place in the stack, for as long as it lives: the fold
+  // above reads `enabled` where the stack is read.
   const registration: PreventScrollRegistration = {
     id: preventScrollId,
-    enabledSince,
+    enabled: () => access(props.enabled ?? true),
   }
   setPreventScrollRegistrations((registrations) => [
     ...registrations,
@@ -220,7 +221,9 @@ const createPreventScroll = (props: {
   // Effect 3: Wheel/touch listener attachment
   createEffect(
     (prev: undefined | { active: boolean; enabled: boolean }) => {
-      const active = isActive(preventScrollId)
+      // Only the utility enabled last listens, so the listeners of the
+      // dialog behind a dialog do nothing.
+      const active = topPreventScroll() === preventScrollId
       const enabled = access(props.enabled ?? true)
       return { active, enabled }
     },

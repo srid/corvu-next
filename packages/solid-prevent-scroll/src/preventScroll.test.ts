@@ -149,7 +149,7 @@ describe('createPreventScroll', () => {
       flush()
       expect([...liveWheelHandlers]).toEqual([handlerB])
 
-      // Re-enabling A takes a fresh stamp, so A is on top again.
+      // A turning on again is new to the stack, so A is on top again.
       setEnabledA(true)
       flush()
       expect([...liveWheelHandlers]).toEqual([handlerA])
